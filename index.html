@@ -1,0 +1,1696 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AHK VIETNAM</title>
+
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- FontAwesome Premium Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- React & ReactDOM 18 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    
+    <!-- Babel standalone compiler for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- SheetJS (XLSX) for Excel Generation -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <!-- Firebase SDK v8 Compatibility Modules -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        .animate-fade-in { animation: fadeIn 0.15s ease-out forwards; }
+        .animate-scale-in { animation: scaleIn 0.15s cubic-bezier(0.34, 1.56, 0.64, 1) forwards; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes scaleIn { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        
+        /* Custom scrollbar for desktop */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useRef } = React;
+
+        const SAMPLE_TYPES = [
+            { key: 'composite', name: 'Composite Final Sample', limit: 6 },
+            { key: 'final', name: 'Final Sample', limit: 6 },
+            { key: 'metallic', name: 'Metalic Sample', limit: 6 },
+            { key: 'slag', name: 'Slag Sample', limit: 6 },
+            { key: 'md', name: 'MD Sample', limit: 3 },
+            { key: 'qa', name: 'QA Sample', limit: 3 },
+            { key: 'hgi', name: 'HGI Sample', limit: 3 }
+        ];
+
+        const tetsExcelLots = [
+            {
+                id: "tets-1", dateReceived: "2026-01-10", ahkRef: "THH31265", client: "SYMO", material: "MOLYBDENUM CONCENTRATES", lotSublot: "1",
+                received: { composite: 0, final: 5, metallic: 0, slag: 0, md: 2, qa: 0, hgi: 0 }
+            }
+         ];
+
+        const defaultTransactions = [
+            { id: "tx-1", jobId: "tets-1", sampleKey: "composite", qtySent: 4, destination: "VinaLab Hải Phòng", awb: "DHL-998877", dateSent: "2026-01-15", note: "Gửi phân tích đợt 1" },
+            { id: "tx-2", jobId: "tets-1", sampleKey: "composite", qtySent: 2, destination: "SGS Vietnam Labs", awb: "NEWPOST-554433", dateSent: "2026-02-10", note: "Gửi kiểm định độc lập trọng tài" },
+            { id: "tx-3", jobId: "tets-1", sampleKey: "final", qtySent: 2, destination: "Phòng kiểm nghiệm Formosa", awb: "HAIAN-112233", dateSent: "2026-02-20", note: "Gửi mẫu lưu nội bộ" }
+        ];
+
+        function App() {
+            const [db, setDb] = useState(null);
+            const [auth, setAuth] = useState(null);
+
+            const [lots, setLots] = useState([]);
+            const [transactions, setTransactions] = useState([]);
+            const [user, setUser] = useState(null);
+            const [isCloudActive, setIsCloudActive] = useState(false);
+            const [cloudErrorMsg, setCloudErrorMsg] = useState('');
+
+            const [clientSuggestions, setClientSuggestions] = useState([]);
+            const [materialSuggestions, setMaterialSuggestions] = useState([]);
+            const [destinationSuggestions, setDestinationSuggestions] = useState([]);
+
+            const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
+            const [customConfirm, setCustomConfirm] = useState({ show: false, title: '', message: '', onConfirm: null, confirmText: 'Xác nhận', isDanger: false });
+
+            const [appId, setAppId] = useState(() => {
+                if (typeof __app_id !== 'undefined' && __app_id) return __app_id;
+                return localStorage.getItem('ahk_workspace_id') || 'default-ahk-app-id';
+            });
+
+            const [showCloudConfigModal, setShowCloudConfigModal] = useState(false);
+            const [cloudForm, setCloudForm] = useState({
+                apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '',
+                workspaceId: appId
+            });
+
+            const [jobSearchText, setJobSearchText] = useState('');
+            const [isJobDropdownOpen, setIsJobDropdownOpen] = useState(false);
+            const dropdownRef = useRef(null);
+
+            const showToast = (message, type = 'success') => {
+                setToast({ show: true, message, type });
+                setTimeout(() => {
+                    setToast(prev => ({ ...prev, show: false }));
+                }, 3500);
+            };
+
+            const triggerConfirm = (title, message, onConfirm, confirmText = 'Xác nhận', isDanger = false) => {
+                setCustomConfirm({ show: true, title, message, onConfirm, confirmText, isDanger });
+            };
+
+            useEffect(() => {
+                let activeConfig = null;
+
+                try {
+                    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                        activeConfig = JSON.parse(__firebase_config);
+                    } else {
+                        const savedUserConfig = localStorage.getItem('ahk_user_firebase_config');
+                        if (savedUserConfig) {
+                            activeConfig = JSON.parse(savedUserConfig);
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Chưa tìm thấy cấu hình Cloud.");
+                }
+
+                if (activeConfig && activeConfig.apiKey && typeof firebase !== 'undefined') {
+                    try {
+                        let firebaseApp;
+                        if (firebase.apps.length > 0) {
+                            firebaseApp = firebase.apps[0];
+                        } else {
+                            firebaseApp = firebase.initializeApp(activeConfig);
+                        }
+                        
+                        const currentAuth = firebaseApp.auth();
+                        const currentDb = firebaseApp.firestore();
+
+                        setAuth(currentAuth);
+                        setDb(currentDb);
+                    } catch (err) {
+                        console.error("Khởi tạo kết nối Firebase thất bại:", err);
+                        setCloudErrorMsg(err.message || 'Lỗi khởi tạo Firebase SDK.');
+                        setupLocalStorageMode();
+                    }
+                } else {
+                    setupLocalStorageMode();
+                }
+            }, []);
+
+            const setupLocalStorageMode = () => {
+                let finalLots = tetsExcelLots;
+                let finalTxs = defaultTransactions;
+
+                try {
+                    const savedLots = localStorage.getItem('ahk_lots');
+                    if (savedLots) finalLots = JSON.parse(savedLots);
+                } catch (e) {
+                    console.error("Lỗi đọc dữ liệu lots từ LocalStorage:", e);
+                }
+
+                try {
+                    const savedTx = localStorage.getItem('ahk_transactions');
+                    if (savedTx) finalTxs = JSON.parse(savedTx);
+                } catch (e) {
+                    console.error("Lỗi đọc dữ liệu transactions từ LocalStorage:", e);
+                }
+
+                setLots(finalLots);
+                setTransactions(finalTxs);
+
+                setClientSuggestions([...new Set(finalLots.map(l => l.client?.trim()).filter(Boolean))]);
+                setMaterialSuggestions([...new Set(finalLots.map(l => l.material?.trim()).filter(Boolean))]);
+                setDestinationSuggestions([...new Set(finalTxs.map(t => t.destination?.trim()).filter(Boolean))]);
+            };
+
+            useEffect(() => {
+                if (typeof firebase === 'undefined' || !auth) return;
+
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await auth.signInWithCustomToken(__initial_auth_token);
+                        } else {
+                            await auth.signInAnonymously();
+                        }
+                    } catch (err) {
+                        console.error("Đăng nhập ẩn danh đám mây thất bại:", err);
+                        setCloudErrorMsg("Đăng nhập ẩn danh thất bại! Hãy chắc chắn bạn đã kích hoạt 'Anonymous' trong tab 'Authentication' của Firebase Console.");
+                        setupLocalStorageMode();
+                    }
+                };
+
+                initAuth();
+
+                const unsubscribe = auth.onAuthStateChanged((currentUser) => {
+                    setUser(currentUser);
+                    if (currentUser) {
+                        setIsCloudActive(true);
+                        setCloudErrorMsg('');
+                        showToast("Đã thiết lập kết nối đám mây thành công!", "success");
+                    } else {
+                        setIsCloudActive(false);
+                    }
+                });
+
+                return () => unsubscribe();
+            }, [auth]);
+
+            useEffect(() => {
+                if (!isCloudActive || !user || !db) return;
+
+                const lotsColRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('lots');
+                const unsubscribeLots = lotsColRef.onSnapshot(
+                    (snapshot) => {
+                        const lotsList = [];
+                        snapshot.forEach((doc) => {
+                            lotsList.push({ id: doc.id, ...doc.data() });
+                        });
+                        lotsList.sort((a, b) => new Date(b.dateReceived) - new Date(a.dateReceived));
+                        setLots(lotsList);
+
+                        const clients = [...new Set(lotsList.map(l => l.client?.trim()).filter(Boolean))];
+                        const materials = [...new Set(lotsList.map(l => l.material?.trim()).filter(Boolean))];
+                        setClientSuggestions(clients);
+                        setMaterialSuggestions(materials);
+                    }, 
+                    (error) => {
+                        console.error("Lỗi đồng bộ dữ liệu lô hàng:", error);
+                        setCloudErrorMsg("Không thể đọc cơ sở dữ liệu! Vui lòng kiểm tra lại cấu hình Firebase Rules (Phải cho phép Đọc & Ghi dữ liệu).");
+                        showToast("Lỗi phân quyền Firestore!", "error");
+                    }
+                );
+
+                const txsColRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions');
+                const unsubscribeTxs = txsColRef.onSnapshot(
+                    (snapshot) => {
+                        const txsList = [];
+                        snapshot.forEach((doc) => {
+                            txsList.push({ id: doc.id, ...doc.data() });
+                        });
+                        txsList.sort((a, b) => new Date(b.dateSent) - new Date(a.dateSent));
+                        setTransactions(txsList);
+
+                        const destinations = [...new Set(txsList.map(t => t.destination?.trim()).filter(Boolean))];
+                        setDestinationSuggestions(destinations);
+                    },
+                    (error) => {
+                        console.error("Lỗi đồng bộ nhật ký xuất mẫu:", error);
+                    }
+                );
+
+                return () => {
+                    unsubscribeLots();
+                    unsubscribeTxs();
+                };
+            }, [isCloudActive, user, db, appId]);
+
+            useEffect(() => {
+                if (!isCloudActive) {
+                    localStorage.setItem('ahk_lots', JSON.stringify(lots));
+                }
+            }, [lots, isCloudActive]);
+
+            useEffect(() => {
+                if (!isCloudActive) {
+                    localStorage.setItem('ahk_transactions', JSON.stringify(transactions));
+                }
+            }, [transactions, isCloudActive]);
+
+            const [activeTab, setActiveTab] = useState('overview'); 
+            const [selectedMonthFilter, setSelectedMonthFilter] = useState('all');
+            const [searchQuery, setSearchQuery] = useState('');
+
+            const [showAddJobModal, setShowAddJobModal] = useState(false);
+            const [showExportSampleModal, setShowExportSampleModal] = useState(false);
+            const [editingLot, setEditingLot] = useState(null); 
+            const [deleteConfirm, setDeleteConfirm] = useState({ show: false, lotId: null, ahkRef: '' });
+            
+            const [newLot, setNewLot] = useState({
+                dateReceived: new Date().toISOString().split('T')[0],
+                ahkRef: '', client: '', material: '', lotSublot: '',
+                composite: 0, final: 0, metallic: 0, slag: 0, md: 0, qa: 0, hgi: 0
+            });
+            
+            const [exportForm, setExportForm] = useState({
+                id: '', jobId: '', sampleKey: 'composite', qtySent: 1, destination: '', awb: '',
+                dateSent: new Date().toISOString().split('T')[0], note: '', isEditing: false
+            });
+
+            useEffect(() => {
+                if (exportForm.jobId) {
+                    const matchedJob = lots.find(l => l.id === exportForm.jobId);
+                    setJobSearchText(matchedJob ? `${matchedJob.ahkRef} (${matchedJob.client})` : '');
+                } else {
+                    setJobSearchText('');
+                }
+            }, [exportForm.jobId, lots]);
+
+            useEffect(() => {
+                function handleClickOutside(event) {
+                    if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+                        setIsJobDropdownOpen(false);
+                    }
+                }
+                document.addEventListener("mousedown", handleClickOutside);
+                return () => document.removeEventListener("mousedown", handleClickOutside);
+            }, []);
+
+            const filteredLotsForSearch = useMemo(() => {
+                const query = jobSearchText.trim().toLowerCase();
+                if (!query) return lots;
+                return lots.filter(l => 
+                    l.ahkRef.toLowerCase().includes(query) || 
+                    l.client.toLowerCase().includes(query)
+                );
+            }, [lots, jobSearchText]);
+
+            const handleJobSearchChange = (e) => {
+                const val = e.target.value;
+                setJobSearchText(val);
+                setIsJobDropdownOpen(true);
+                
+                if (!val) {
+                    setExportForm(prev => ({ ...prev, jobId: '', qtySent: 1 }));
+                } else {
+                    const exactMatch = lots.find(l => l.ahkRef.toUpperCase() === val.toUpperCase().trim());
+                    if (exactMatch) {
+                        setExportForm(prev => ({ ...prev, jobId: exactMatch.id, qtySent: 1 }));
+                    }
+                }
+            };
+
+            const handleSelectJob = (job) => {
+                setExportForm(prev => ({ ...prev, jobId: job.id, qtySent: 1 }));
+                setJobSearchText(`${job.ahkRef} (${job.client})`);
+                setIsJobDropdownOpen(false);
+            };
+
+            const getQtySent = (jobId, sampleKey) => {
+                return transactions
+                    .filter(tx => tx.jobId === jobId && tx.sampleKey === sampleKey)
+                    .reduce((sum, tx) => sum + Number(tx.qtySent), 0);
+            };
+
+            const getQtyStock = (lot, sampleKey) => {
+                const received = lot.received ? (lot.received[sampleKey] || 0) : 0;
+                const sent = getQtySent(lot.id, sampleKey);
+                return received - sent;
+            };
+
+            const selectedJobInForm = useMemo(() => {
+                return lots.find(l => l.id === exportForm.jobId);
+            }, [lots, exportForm.jobId]);
+
+            const maxAvailableToExport = useMemo(() => {
+                if (!selectedJobInForm) return 0;
+                const received = selectedJobInForm.received ? (selectedJobInForm.received[exportForm.sampleKey] || 0) : 0;
+                const currentTxQty = exportForm.isEditing ? 
+                    (transactions.find(t => t.id === exportForm.id)?.qtySent || 0) : 0;
+                const sent = getQtySent(selectedJobInForm.id, exportForm.sampleKey) - currentTxQty;
+                return received - sent;
+            }, [selectedJobInForm, exportForm.sampleKey, exportForm.isEditing, exportForm.id, transactions]);
+
+            const getAwbsForJob = (jobId) => {
+                return [...new Set(transactions.filter(tx => tx.jobId === jobId && tx.awb).map(tx => tx.awb.toUpperCase()))];
+            };
+
+            const calculateRetention = (dateReceivedStr, limitMonths) => {
+                const receivedDate = new Date(dateReceivedStr);
+                const dueDate = new Date(receivedDate);
+                dueDate.setMonth(dueDate.getMonth() + limitMonths);
+                const currentDate = new Date();
+                const daysRemaining = Math.ceil((dueDate.getTime() - currentDate.getTime()) / (1000 * 3600 * 24));
+                const dueYearMonth = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}`;
+                const dueDisplay = `${String(dueDate.getDate()).padStart(2, '0')}/${String(dueDate.getMonth() + 1).padStart(2, '0')}/${dueDate.getFullYear()}`;
+
+                let statusColor = "bg-green-100 text-green-800 border-green-200";
+                let statusText = `Còn ${daysRemaining} ngày`;
+                
+                if (daysRemaining <= 0) {
+                    statusColor = "bg-red-100 text-red-800 border-red-300 font-bold";
+                    statusText = `Quá hạn ${Math.abs(daysRemaining)} ngày`;
+                } else if (daysRemaining <= 15) {
+                    statusColor = "bg-amber-100 text-amber-800 border-amber-300 font-semibold";
+                    statusText = `Cận hạn (${daysRemaining} ngày)`;
+                }
+
+                return { dueYearMonth, dueDisplay, statusText, statusColor, daysRemaining };
+            };
+
+            const filteredLots = useMemo(() => {
+                return lots.filter(lot => {
+                    const query = searchQuery.trim().toLowerCase();
+                    if (!query) return true;
+                    return lot.ahkRef.toLowerCase().includes(query) || 
+                           lot.client.toLowerCase().includes(query) || 
+                           (lot.material && lot.material.toLowerCase().includes(query)) ||
+                           (lot.lotSublot && lot.lotSublot.toLowerCase().includes(query)) ||
+                           getAwbsForJob(lot.id).some(awb => awb.toLowerCase().includes(query));
+                });
+            }, [lots, transactions, searchQuery]);
+
+            // TỔNG HỢP LẠI MẪU LƯU THEO JOB (MỖI JOB 1 DÒNG)
+            const allRetentionJobs = useMemo(() => {
+                const list = [];
+                lots.forEach(lot => {
+                    let total6m = 0;
+                    let total3m = 0;
+                    const detail6m = [];
+                    const detail3m = [];
+
+                    SAMPLE_TYPES.forEach(s => {
+                        const stock = getQtyStock(lot, s.key);
+                        if (stock > 0) {
+                            if (s.limit === 6) {
+                                total6m += stock;
+                                detail6m.push(`${s.key.toUpperCase()}: ${stock}`);
+                            } else if (s.limit === 3) {
+                                total3m += stock;
+                                detail3m.push(`${s.key.toUpperCase()}: ${stock}`);
+                            }
+                        }
+                    });
+
+                    // Chỉ hiển thị Job còn mẫu tồn
+                    if (total6m > 0 || total3m > 0) {
+                        const info6 = calculateRetention(lot.dateReceived, 6);
+                        const info3 = calculateRetention(lot.dateReceived, 3);
+
+                        list.push({
+                            jobId: lot.id,
+                            jobRef: lot.ahkRef,
+                            client: lot.client,
+                            dateReceived: lot.dateReceived,
+                            lotSublot: lot.lotSublot,
+                            material: lot.material,
+
+                            qty6m: total6m,
+                            detail6mStr: detail6m.join(', '),
+                            due6m: info6.dueDisplay,
+                            statusText6: info6.statusText,
+                            statusColor6: info6.statusColor,
+                            daysRemaining6: info6.daysRemaining,
+                            dueYearMonth6: info6.dueYearMonth,
+
+                            qty3m: total3m,
+                            detail3mStr: detail3m.join(', '),
+                            due3m: info3.dueDisplay,
+                            statusText3: info3.statusText,
+                            statusColor3: info3.statusColor,
+                            daysRemaining3: info3.daysRemaining,
+                            dueYearMonth3: info3.dueYearMonth,
+                        });
+                    }
+                });
+                return list;
+            }, [lots, transactions]);
+
+            // Lọc danh sách Job trong tab xả mẫu
+            const filteredJobs = useMemo(() => {
+                return allRetentionJobs.filter(job => {
+                    // Lọc theo bộ lọc tháng (Nếu tháng rơi vào hạn xả của nhóm 3 tháng hoặc nhóm 6 tháng của Job)
+                    if (selectedMonthFilter !== 'all') {
+                        const match3m = job.qty3m > 0 && job.dueYearMonth3 === selectedMonthFilter;
+                        const match6m = job.qty6m > 0 && job.dueYearMonth6 === selectedMonthFilter;
+                        if (!match3m && !match6m) return false;
+                    }
+
+                    // Tìm kiếm đa năng
+                    const query = searchQuery.trim().toLowerCase();
+                    if (!query) return true;
+                    return job.jobRef.toLowerCase().includes(query) || 
+                           job.client.toLowerCase().includes(query) ||
+                           (job.material && job.material.toLowerCase().includes(query)) ||
+                           (job.lotSublot && job.lotSublot.toLowerCase().includes(query));
+                });
+            }, [allRetentionJobs, selectedMonthFilter, searchQuery]);
+
+            // Thu thập các tháng xả khả dụng để nạp vào thẻ Select
+            const availableMonths = useMemo(() => {
+                const months = new Set();
+                allRetentionJobs.forEach(job => {
+                    if (job.qty3m > 0) months.add(job.dueYearMonth3);
+                    if (job.qty6m > 0) months.add(job.dueYearMonth6);
+                });
+                return [...months].sort();
+            }, [allRetentionJobs]);
+
+            // TỔNG HỢP SỐ LƯỢNG MẪU THEO CÁC NHÓM 6 THÁNG VÀ 3 THÁNG TRÊN BỘ LỌC HIỆN TẠI
+            const retentionSummary = useMemo(() => {
+                let total6Months = 0;
+                let total3Months = 0;
+                const detail6Months = { composite: 0, final: 0, metallic: 0, slag: 0 };
+                const detail3Months = { md: 0, qa: 0, hgi: 0 };
+
+                filteredJobs.forEach(job => {
+                    const targetLot = lots.find(l => l.id === job.jobId);
+                    if (targetLot) {
+                        ['composite', 'final', 'metallic', 'slag'].forEach(k => {
+                            const stock = getQtyStock(targetLot, k);
+                            total6Months += stock;
+                            detail6Months[k] += stock;
+                        });
+                        ['md', 'qa', 'hgi'].forEach(k => {
+                            const stock = getQtyStock(targetLot, k);
+                            total3Months += stock;
+                            detail3Months[k] += stock;
+                        });
+                    }
+                });
+
+                return {
+                    total6Months,
+                    total3Months,
+                    detail6Months,
+                    detail3Months
+                };
+            }, [filteredJobs, lots, transactions]);
+
+            const filteredTransactions = useMemo(() => {
+                return transactions.filter(tx => {
+                    const query = searchQuery.trim().toLowerCase();
+                    if (!query) return true;
+                    const targetLot = lots.find(l => l.id === tx.jobId);
+                    return (targetLot && targetLot.ahkRef.toLowerCase().includes(query)) ||
+                           (tx.awb && tx.awb.toLowerCase().includes(query)) ||
+                           (tx.destination && tx.destination.toLowerCase().includes(query));
+                });
+            }, [transactions, lots, searchQuery]);
+
+            const handleEditLotClick = (lot) => {
+                setEditingLot(lot.id);
+                setNewLot({
+                    dateReceived: lot.dateReceived, ahkRef: lot.ahkRef, client: lot.client, material: lot.material || '', lotSublot: lot.lotSublot || '',
+                    composite: lot.received?.composite || 0, final: lot.received?.final || 0, metallic: lot.received?.metallic || 0, slag: lot.received?.slag || 0,
+                    md: lot.received?.md || 0, qa: lot.received?.qa || 0, hgi: lot.received?.hgi || 0
+                });
+                setShowAddJobModal(true);
+            };
+
+            const handleAddOrUpdateJob = async (e) => {
+                e.preventDefault();
+
+                const receivedData = {
+                    composite: parseInt(newLot.composite) || 0, final: parseInt(newLot.final) || 0,
+                    metallic: parseInt(newLot.metallic) || 0, slag: parseInt(newLot.slag) || 0,
+                    md: parseInt(newLot.md) || 0, qa: parseInt(newLot.qa) || 0, hgi: parseInt(newLot.hgi) || 0
+                };
+
+                if (isCloudActive && db) {
+                    try {
+                        if (editingLot) {
+                            let checkValid = true;
+                            SAMPLE_TYPES.forEach(s => {
+                                const alreadySent = getQtySent(editingLot, s.key);
+                                if (receivedData[s.key] < alreadySent) {
+                                    showToast(`Lỗi: Số mẫu "${s.name}" không thể nhỏ hơn số đã xuất (${alreadySent})!`, "error");
+                                    checkValid = false;
+                                }
+                            });
+                            if (!checkValid) return;
+
+                            const lotDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('lots').doc(editingLot);
+                            await lotDocRef.set({
+                                dateReceived: newLot.dateReceived,
+                                ahkRef: newLot.ahkRef,
+                                client: newLot.client,
+                                material: newLot.material,
+                                lotSublot: newLot.lotSublot,
+                                received: receivedData
+                            }, { merge: true });
+
+                            setEditingLot(null);
+                            showToast("Đã cập nhật thông tin Lô hàng thành công!");
+                        } else {
+                            const randomId = 'job-' + Date.now();
+                            const lotDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('lots').doc(randomId);
+                            await lotDocRef.set({
+                                dateReceived: newLot.dateReceived,
+                                ahkRef: newLot.ahkRef,
+                                client: newLot.client,
+                                material: newLot.material,
+                                lotSublot: newLot.lotSublot,
+                                received: receivedData
+                            });
+                            showToast("Đã lưu kho lô hàng mới trực tuyến thành công!");
+                        }
+                        setShowAddJobModal(false);
+                    } catch (err) {
+                        console.error(err);
+                        showToast("Lỗi đồng bộ dữ liệu đám mây!", "error");
+                    }
+                } else {
+                    if (editingLot) {
+                        let checkValid = true;
+                        SAMPLE_TYPES.forEach(s => {
+                            const alreadySent = getQtySent(editingLot, s.key);
+                            if (receivedData[s.key] < alreadySent) {
+                                showToast(`Lỗi: Số mẫu "${s.name}" không thể nhỏ hơn số đã xuất (${alreadySent})!`, "error");
+                                checkValid = false;
+                            }
+                        });
+                        if (!checkValid) return;
+
+                        setLots(lots.map(l => l.id === editingLot ? { ...l, ...newLot, received: receivedData } : l));
+                        setEditingLot(null);
+                        showToast("Đã cập nhật thông tin Lô hàng thành công!");
+                    } else {
+                        const jobToAdd = { id: 'job-' + Date.now(), ...newLot, received: receivedData };
+                        setLots([jobToAdd, ...lots]);
+                        showToast("Đã lưu kho lô hàng mới thành công (Ngoại tuyến)!");
+                    }
+                    setShowAddJobModal(false);
+                }
+
+                if (newLot.client.trim() && !clientSuggestions.includes(newLot.client.trim())) setClientSuggestions([...clientSuggestions, newLot.client.trim()]);
+                if (newLot.material.trim() && !materialSuggestions.includes(newLot.material.trim())) setMaterialSuggestions([...materialSuggestions, newLot.material.trim()]);
+
+                setNewLot({
+                    dateReceived: new Date().toISOString().split('T')[0], ahkRef: '', client: '', material: '', lotSublot: '',
+                    composite: 0, final: 0, metallic: 0, slag: 0, md: 0, qa: 0, hgi: 0
+                });
+            };
+
+            const handleEditTransactionClick = (tx) => {
+                setExportForm({
+                    id: tx.id, jobId: tx.jobId, sampleKey: tx.sampleKey, qtySent: tx.qtySent, destination: tx.destination,
+                    awb: tx.awb || '', dateSent: tx.dateSent, note: tx.note || '', isEditing: true
+                });
+                setShowExportSampleModal(true);
+            };
+
+            const handleExportOrUpdateSample = async (e) => {
+                e.preventDefault();
+                const qty = parseInt(exportForm.qtySent) || 0;
+                if (!exportForm.jobId) { showToast("Vui lòng chọn Job gốc!", "error"); return; }
+                if (qty <= 0) { showToast("Số lượng xuất phải lớn hơn 0!", "error"); return; }
+                if (qty > maxAvailableToExport) {
+                    showToast(`Vượt quá khả năng đáp ứng của kho hiện tại (Tối đa: ${maxAvailableToExport})!`, "error");
+                    return;
+                }
+
+                if (isCloudActive && db) {
+                    try {
+                        if (exportForm.isEditing) {
+                            const txDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions').doc(exportForm.id);
+                            await txDocRef.set({
+                                jobId: exportForm.jobId,
+                                sampleKey: exportForm.sampleKey,
+                                qtySent: qty,
+                                destination: exportForm.destination,
+                                awb: exportForm.awb,
+                                dateSent: exportForm.dateSent,
+                                note: exportForm.note
+                            }, { merge: true });
+                            showToast("Đã cập nhật thông tin phiếu xuất mẫu!");
+                        } else {
+                            const randomId = 'tx-' + Date.now();
+                            const txDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions').doc(randomId);
+                            await txDocRef.set({
+                                jobId: exportForm.jobId,
+                                sampleKey: exportForm.sampleKey,
+                                qtySent: qty,
+                                destination: exportForm.destination,
+                                awb: exportForm.awb,
+                                dateSent: exportForm.dateSent,
+                                note: exportForm.note
+                            });
+                            showToast("Đã thực hiện gửi xuất kho mẫu thành công!");
+                        }
+                        setShowExportSampleModal(false);
+                    } catch (err) {
+                        showToast("Đã xảy ra lỗi khi kết nối đám mây!", "error");
+                    }
+                } else {
+                    if (exportForm.isEditing) {
+                        setTransactions(transactions.map(t => t.id === exportForm.id ? {
+                            id: t.id, jobId: exportForm.jobId, sampleKey: exportForm.sampleKey,
+                            qtySent: qty, destination: exportForm.destination, awb: exportForm.awb, dateSent: exportForm.dateSent, note: exportForm.note
+                        } : t));
+                        showToast("Đã cập nhật thông tin phiếu xuất mẫu!");
+                    } else {
+                        const newTx = {
+                            id: 'tx-' + Date.now(), jobId: exportForm.jobId, sampleKey: exportForm.sampleKey,
+                            qtySent: qty, destination: exportForm.destination, awb: exportForm.awb, dateSent: exportForm.dateSent, note: exportForm.note
+                        };
+                        setTransactions([newTx, ...transactions]);
+                        showToast("Đã thực hiện xuất gửi mẫu thành công (Ngoại tuyến)!");
+                    }
+                    setShowExportSampleModal(false);
+                }
+
+                if (exportForm.destination.trim() && !destinationSuggestions.includes(exportForm.destination.trim())) {
+                    setDestinationSuggestions([...destinationSuggestions, exportForm.destination.trim()]);
+                }
+                setExportForm({ id: '', jobId: '', sampleKey: 'composite', qtySent: 1, destination: '', awb: '', dateSent: new Date().toISOString().split('T')[0], note: '', isEditing: false });
+            };
+
+            const handleDeleteTransaction = (txId) => {
+                triggerConfirm(
+                    "Hoàn tác xuất kho?",
+                    "Xác nhận hoàn tác và xóa phiếu xuất này? Số lượng tồn kho gốc sẽ tự động cộng trả lại.",
+                    async () => {
+                        if (isCloudActive && db) {
+                            try {
+                                const txDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions').doc(txId);
+                                await txDocRef.delete();
+                                showToast("Đã xóa phiếu xuất & hoàn trả mẫu về kho trực tuyến!", "success");
+                            } catch (err) {
+                                showToast("Không thể xóa phiếu xuất trên đám mây!", "error");
+                            }
+                        } else {
+                            setTransactions(transactions.filter(t => t.id !== txId));
+                            showToast("Đã xóa phiếu xuất & hoàn trả mẫu về kho!", "success");
+                        }
+                    },
+                    "Xóa & Hoàn Tồn",
+                    true
+                );
+            };
+
+            const handleOpenDeleteModal = (lotId, ahkRef) => { setDeleteConfirm({ show: true, lotId: lotId, ahkRef: ahkRef }); };
+            
+            const executeDeleteLot = async () => {
+                if (isCloudActive && db) {
+                    try {
+                        const lotDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('lots').doc(deleteConfirm.lotId);
+                        await lotDocRef.delete();
+
+                        const relatedTxs = transactions.filter(tx => tx.jobId === deleteConfirm.lotId);
+                        for (const tx of relatedTxs) {
+                            const txDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions').doc(tx.id);
+                            await txDocRef.delete();
+                        }
+                        showToast("Đã xóa vĩnh viễn Job gốc và các phiếu xuất liên quan trên Đám Mây!");
+                    } catch (err) {
+                        showToast("Đã xảy ra lỗi khi thực hiện xóa trực tuyến!", "error");
+                    }
+                } else {
+                    setLots(lots.filter(lot => lot.id !== deleteConfirm.lotId));
+                    setTransactions(transactions.filter(tx => tx.jobId !== deleteConfirm.lotId));
+                    showToast("Đã xóa vĩnh viễn Job gốc và các phiếu xuất liên quan!");
+                }
+                setDeleteConfirm({ show: false, lotId: null, ahkRef: '' });
+            };
+
+            const handleClearAllData = () => {
+                triggerConfirm(
+                    "⚠️ CẢNH BÁO XÓA TOÀN BỘ KHO",
+                    "Hành động này sẽ XÓA SẠCH toàn bộ cơ sở dữ liệu hiện tại. Bạn có chắc chắn muốn thực hiện?",
+                    async () => {
+                        if (isCloudActive && db) {
+                            try {
+                                for (const lot of lots) {
+                                    await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('lots').doc(lot.id).delete();
+                                }
+                                for (const tx of transactions) {
+                                    await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('transactions').doc(tx.id).delete();
+                                }
+                                showToast("Toàn bộ dữ liệu kho trực tuyến đã được dọn sạch!", "info");
+                            } catch (err) {
+                                showToast("Không thể dọn dẹp kho trực tuyến!", "error");
+                            }
+                        } else {
+                            localStorage.clear(); 
+                            setLots([]); 
+                            setTransactions([]); 
+                            setClientSuggestions([]); 
+                            setMaterialSuggestions([]); 
+                            setDestinationSuggestions([]);
+                            showToast("Toàn bộ dữ liệu thiết bị cục bộ đã được đưa về trạng thái trống!", "info");
+                        }
+                    },
+                    "Xóa Sạch Kho",
+                    true
+                );
+            };
+
+            // Hàm xuất Excel báo cáo xả mẫu đã cập nhật theo cấu trúc gom nhóm Job
+            const handleExportToExcel = () => {
+                if (typeof XLSX === 'undefined') {
+                    showToast("Lỗi: Thư viện xuất Excel chưa được tải hoàn tất!", "error");
+                    return;
+                }
+                if (filteredJobs.length === 0) { showToast("Không có dữ liệu xả mẫu hợp lệ để xuất!", "warning"); return; }
+                const excelData = filteredJobs.map((job, idx) => ({
+                    "STT": idx + 1, 
+                    "Mã Job (AHK Ref)": job.jobRef, 
+                    "Khách Hàng": job.client, 
+                    "Vật Liệu": job.material || "N/A", 
+                    "Lot/Sublot": job.lotSublot || "N/A",
+                    "Ngày Nhận": job.dateReceived, 
+                    "Tồn mẫu 6 Tháng": job.qty6m,
+                    "Chi Tiết 6 Tháng": job.detail6mStr || "---",
+                    "Hạn Hủy 6 Tháng": job.qty6m > 0 ? job.due6m : "N/A",
+                    "Trạng Thái 6 Tháng": job.qty6m > 0 ? job.statusText6.replace(/<\/?[^>]+(>|$)/g, "") : "N/A",
+                    "Tồn mẫu 3 Tháng": job.qty3m,
+                    "Chi Tiết 3 Tháng": job.detail3mStr || "---",
+                    "Hạn Hủy 3 Tháng": job.qty3m > 0 ? job.due3m : "N/A",
+                    "Trạng Thái 3 Tháng": job.qty3m > 0 ? job.statusText3.replace(/<\/?[^>]+(>|$)/g, "") : "N/A"
+                }));
+                const worksheet = XLSX.utils.json_to_sheet(excelData);
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Lich_Xa_Mau_Job");
+                XLSX.writeFile(workbook, `Lich_Xa_Mau_AHK_Job_${new Date().toISOString().split('T')[0]}.xlsx`);
+                showToast("Đã tạo và tải xuống file Excel báo cáo gom theo Job!");
+            };
+
+            const handleExportHistoryToExcel = () => {
+                if (typeof XLSX === 'undefined') {
+                    showToast("Lỗi: Thư viện xuất Excel chưa được tải hoàn tất!", "error");
+                    return;
+                }
+                if (filteredTransactions.length === 0) { 
+                    showToast("Không có dữ liệu nhật ký gửi mẫu hợp lệ để xuất!", "warning"); 
+                    return; 
+                }
+                const excelData = filteredTransactions.map((tx, idx) => {
+                    const targetLot = lots.find(l => l.id === tx.jobId);
+                    return {
+                        "STT": idx + 1,
+                        "Ngày Xuất": tx.dateSent,
+                        "Mã Job Gốc (AHK Ref)": targetLot ? targetLot.ahkRef : 'N/A (Đã xóa Job)',
+                        "Khách Hàng": targetLot ? targetLot.client : 'N/A',
+                        "Vật Liệu": targetLot?.material || 'N/A',
+                        "Lot/Sublot": targetLot?.lotSublot || 'N/A',
+                        "Nơi Nhận (Phòng Lab)": tx.destination,
+                        "Hãng Vận Chuyển & AWB": tx.awb ? tx.awb.toUpperCase() : 'Nội bộ / Trao tay',
+                        "Loại Mẫu": SAMPLE_TYPES.find(s => s.key === tx.sampleKey)?.name || tx.sampleKey,
+                        "Số Lượng": tx.qtySent,
+                        "Ghi Chú Chi Tiết": tx.note || ''
+                    };
+                });
+                const worksheet = XLSX.utils.json_to_sheet(excelData);
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Nhat_Ky_Gui_Mau");
+                XLSX.writeFile(workbook, `Nhat_Ky_Gui_Mau_AHK_${new Date().toISOString().split('T')[0]}.xlsx`);
+                showToast("Đã tạo và tải xuống file Excel Nhật ký gửi mẫu!");
+            };
+
+            const handleOpenCloudConfig = () => {
+                const savedUserConfig = localStorage.getItem('ahk_user_firebase_config');
+                if (savedUserConfig) {
+                    const parsed = JSON.parse(savedUserConfig);
+                    setCloudForm({
+                        apiKey: parsed.apiKey || '',
+                        authDomain: parsed.authDomain || '',
+                        projectId: parsed.projectId || '',
+                        storageBucket: parsed.storageBucket || '',
+                        messagingSenderId: parsed.messagingSenderId || '',
+                        appId: parsed.appId || '',
+                        workspaceId: appId
+                    });
+                }
+                setShowCloudConfigModal(true);
+            };
+
+            const handleSaveCloudConfig = (e) => {
+                e.preventDefault();
+                const configToSave = {
+                    apiKey: cloudForm.apiKey.trim(),
+                    authDomain: cloudForm.authDomain.trim(),
+                    projectId: cloudForm.projectId.trim(),
+                    storageBucket: cloudForm.storageBucket.trim(),
+                    messagingSenderId: cloudForm.messagingSenderId.trim(),
+                    appId: cloudForm.appId.trim()
+                };
+                
+                localStorage.setItem('ahk_user_firebase_config', JSON.stringify(configToSave));
+                localStorage.setItem('ahk_workspace_id', cloudForm.workspaceId.trim());
+                setShowCloudConfigModal(false);
+                showToast("Đang kết nối lại hệ thống đám mây...", "info");
+                setTimeout(() => {
+                    window.location.reload();
+                }, 800);
+            };
+
+            const handleDisconnectCloud = () => {
+                localStorage.removeItem('ahk_user_firebase_config');
+                showToast("Đã tắt cấu hình đám mây riêng, hệ thống đang tải lại...", "warning");
+                setTimeout(() => {
+                    window.location.reload();
+                }, 800);
+            };
+
+            return (
+                <div className="min-h-screen flex flex-col font-sans">
+                    <datalist id="clients-datalist">{clientSuggestions.map((item, i) => <option key={i} value={item} />)}</datalist>
+                    <datalist id="materials-datalist">{materialSuggestions.map((item, i) => <option key={i} value={item} />)}</datalist>
+                    <datalist id="destinations-datalist">{destinationSuggestions.map((item, i) => <option key={i} value={item} />)}</datalist>
+
+                    {/* TOAST SYSTEM */}
+                    {toast.show && (
+                        <div className="fixed top-5 right-5 z-50 animate-scale-in flex items-center space-x-2.5 bg-slate-900 border border-slate-700 text-white text-xs font-semibold rounded-xl px-4 py-3 shadow-2xl">
+                            <span className={toast.type === 'error' ? 'text-rose-500' : toast.type === 'warning' ? 'text-amber-500' : toast.type === 'info' ? 'text-blue-400' : 'text-emerald-400'}>
+                                <i className={`fa-solid ${toast.type === 'error' ? 'fa-circle-xmark' : toast.type === 'warning' ? 'fa-triangle-exclamation' : toast.type === 'info' ? 'fa-circle-info' : 'fa-circle-check'} text-base`}></i>
+                            </span>
+                            <span>{toast.message}</span>
+                        </div>
+                    )}
+
+                    {/* CUSTOM CONFIRM DIALOG */}
+                    {customConfirm.show && (
+                        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+                            <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 border border-gray-300 shadow-2xl animate-scale-in">
+                                <div className={`w-14 h-14 ${customConfirm.isDanger ? 'bg-red-100 text-red-600' : 'bg-slate-100 text-slate-700'} rounded-full flex items-center justify-center text-2xl mx-auto shadow-sm`}>
+                                    <i className={`fa-solid ${customConfirm.isDanger ? 'fa-triangle-exclamation' : 'fa-circle-question'}`}></i>
+                                </div>
+                                <div>
+                                    <h4 className="font-bold text-gray-950 text-base">{customConfirm.title}</h4>
+                                    <p className="text-[11px] text-gray-500 mt-2 font-medium leading-relaxed">{customConfirm.message}</p>
+                                </div>
+                                <div className="flex space-x-2 pt-2 text-xs font-bold select-none">
+                                    <button onClick={() => setCustomConfirm(prev => ({ ...prev, show: false }))} className="flex-1 px-4 py-2.5 border border-gray-300 rounded-lg bg-white text-gray-700 hover:bg-gray-50 transition-colors">Hủy bới</button>
+                                    <button onClick={() => { customConfirm.onConfirm(); setCustomConfirm(prev => ({ ...prev, show: false })); }} className={`flex-1 px-4 py-2.5 ${customConfirm.isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-slate-800 hover:bg-slate-900'} text-white rounded-lg shadow-md transition-colors`}>
+                                        {customConfirm.confirmText}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* HEADER BRANDING WITH LOGO, CLOUD STATUS & CONFIG BUTTON */}
+                    <header className="bg-[#f3f4f6] border-b border-gray-300 shadow-sm relative overflow-hidden select-none">
+                        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center min-h-[96px] py-4 px-6 pr-14 relative z-10 gap-4">
+                            <div className="flex items-center space-x-4">
+                                <img 
+                                    src="https://www.ahkgroup.com/wp-content/uploads/2025/02/AHK_Logo24_Regular_Centre_RGB.png" 
+                                    onerror="this.src='https://www.ahkgroup.com/wp-content/uploads/2025/02/AHK_Logo24_Regular_Centre_RGB.png'"
+                                    alt="Alfred H Knight Logo" 
+                                    className="h-14 w-auto object-contain object-left"
+                                />
+                                <div className="hidden sm:block border-l border-gray-300 pl-4">
+                                    <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Hệ thống quản lí kho mẫu</div>
+                                    <div className="flex items-center space-x-1.5 mt-0.5">
+                                        <span className={`w-2.5 h-2.5 rounded-full ${isCloudActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`}></span>
+                                        <span className="text-[10px] font-mono font-bold text-gray-600">
+                                            {isCloudActive ? 'Đang đồng bộ Đám Mây' : 'Chế độ Ngoại tuyến (Lưu trên máy)'}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-gray-300 shadow-sm w-full sm:w-auto justify-end">
+                                <div className="text-[10px] bg-slate-100 text-slate-700 px-2 py-2 rounded-lg border font-mono font-bold hidden lg:block">
+                                    <i className="fa-solid fa-network-wired mr-1 text-slate-500"></i>
+                                    ĐỒNG BỘ: {appId}
+                                </div>
+                                <button onClick={handleOpenCloudConfig} className="bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 px-3 py-2 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-all">
+                                    <i className="fa-solid fa-cloud"></i> <span>Kết nối Cloud</span>
+                                </button>
+                                <button onClick={() => { setEditingLot(null); setShowAddJobModal(true); }} className="bg-slate-700 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-bold flex items-center space-x-2 transition-all">
+                                    <i className="fa-solid fa-circle-plus"></i> <span>Nhập Job</span>
+                                </button>
+                                <button onClick={() => { setExportForm(prev => ({ ...prev, jobId: lots[0]?.id || '', isEditing: false })); setShowExportSampleModal(true); }} className="bg-[#e11d48] hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-xs font-bold flex items-center space-x-2 transition-all shadow-md">
+                                    <i className="fa-solid fa-paper-plane"></i> <span>Gửi Mẫu</span>
+                                </button>
+                            </div>
+
+                            <div className="absolute right-0 top-0 bottom-0 w-10 bg-[#e11d48] flex items-center justify-center">
+                                <span className="transform -rotate-90 text-white font-semibold text-xs tracking-wider whitespace-nowrap font-mono">ahkgroup.com</span>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* ERROR WARNING IF CLOUD DISCONNECTED */}
+                    {cloudErrorMsg && (
+                        <div className="bg-rose-100 border-b border-rose-200 text-rose-800 py-3 px-4">
+                            <div className="max-w-7xl mx-auto flex items-center space-x-2 text-xs font-semibold leading-relaxed">
+                                <i className="fa-solid fa-triangle-exclamation text-base text-rose-600 animate-bounce"></i>
+                                <span>{cloudErrorMsg}</span>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* SMART SEARCH BAR */}
+                    <div className="bg-slate-800 text-white py-4 shadow-md border-b border-slate-900">
+                        <div className="max-w-7xl mx-auto px-4">
+                            <div className="relative max-w-3xl mx-auto">
+                                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                                    <i className="fa-solid fa-magnifying-glass text-base"></i>
+                                </div>
+                                <input 
+                                    type="text"
+                                    placeholder="Tìm kiếm đa năng: Gõ mã AHK Ref, tên Khách hàng, loại Vật liệu, số Lot hoặc Mã vận đơn DHL/NEWPOST/HAIAN..."
+                                    className="w-full bg-slate-900 border border-slate-700 text-white text-xs rounded-xl pl-10 pr-12 py-3.5 focus:outline-none focus:ring-2 focus:ring-rose-500 font-medium tracking-wide shadow-inner"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                />
+                                {searchQuery && (
+                                    <button onClick={() => setSearchQuery('')} className="absolute inset-y-0 right-3 flex items-center text-slate-400 hover:text-white text-xs">
+                                        <i className="fa-solid fa-circle-xmark text-lg"></i>
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* TAB SYSTEM */}
+                    <div className="bg-white border-b shadow-sm sticky top-0 z-40">
+                        <div className="max-w-7xl mx-auto px-4 flex justify-between items-center">
+                            <div className="flex space-x-1 overflow-x-auto">
+                                <button onClick={() => setActiveTab('overview')} className={`py-4 px-6 font-semibold text-xs border-b-2 transition-all flex items-center space-x-2 whitespace-nowrap ${activeTab === 'overview' ? 'border-[#e11d48] text-[#e11d48] bg-rose-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}>
+                                    <i className="fa-solid fa-warehouse"></i> <span>Kho & Tồn Hiện Tại ({filteredLots.length})</span>
+                                </button>
+                                <button onClick={() => setActiveTab('retention')} className={`py-4 px-6 font-semibold text-xs border-b-2 transition-all flex items-center space-x-2 whitespace-nowrap ${activeTab === 'retention' ? 'border-green-600 text-green-600 bg-green-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}>
+                                    <i className="fa-solid fa-hourglass-half"></i> <span>Quản Lý Lịch Hạn Xả Mẫu ({filteredJobs.length})</span>
+                                </button>
+                                <button onClick={() => setActiveTab('history')} className={`py-4 px-6 font-semibold text-xs border-b-2 transition-all flex items-center space-x-2 whitespace-nowrap ${activeTab === 'history' ? 'border-amber-500 text-amber-600 bg-amber-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}>
+                                    <i className="fa-solid fa-list-check"></i> <span>Nhật kí gửi mẫu ({filteredTransactions.length})</span>
+                                </button>
+                            </div>
+                            <button onClick={handleClearAllData} className="text-red-600 hover:text-red-800 text-xs font-bold px-3 py-1.5 bg-red-50 hover:bg-red-100 rounded-lg border border-red-200 transition-colors whitespace-nowrap">
+                                <i className="fa-solid fa-trash-can mr-1"></i>Reset Kho
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* MAIN CONTENT AREA */}
+                    <main className="flex-grow max-w-7xl w-full mx-auto px-4 py-6">
+                        
+                        {/* TAB 1: KHO & TỒN THỰC TẾ */}
+                        {activeTab === 'overview' && (
+                            <div className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-left min-w-[1100px]">
+                                        <thead>
+                                            <tr className="bg-slate-100 text-slate-700 text-xs font-bold border-b border-gray-300 select-none">
+                                                <th className="p-3.5 w-[200px]">AHK Ref & Ngày Nhận</th>
+                                                <th className="p-3.5 w-[220px]">Khách Hàng / Lot Định Danh</th>
+                                                <th className="p-3.5 w-[150px]">Vận Đơn Đã Đi</th>
+                                                <th className="p-3.5 bg-blue-50/60 text-blue-900 text-center">Final sample (Hạn 6 Tháng)</th>
+                                                <th className="p-3.5 bg-emerald-50/60 text-emerald-900 text-center">Semi-prepared sample (Hạn 3 Tháng)</th>
+                                                <th className="p-3.5 text-center w-[160px]">Hành Động</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-200 text-xs">
+                                            {filteredLots.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan="6" className="p-12 text-center text-gray-400 italic font-medium">Không tìm thấy bất kỳ lô hàng nào khớp với điều kiện tìm kiếm.</td>
+                                                </tr>
+                                            ) : (
+                                                filteredLots.map(lot => {
+                                                    const awbList = getAwbsForJob(lot.id);
+                                                    return (
+                                                        <tr key={lot.id} className="hover:bg-slate-50/80 transition-colors">
+                                                            <td className="p-3.5">
+                                                                <div className="text-gray-400 font-mono text-[11px] mb-0.5"><i className="fa-solid fa-calendar-day mr-1"></i>{lot.dateReceived}</div>
+                                                                <div className="font-bold text-slate-900 text-sm tracking-wide font-mono">{lot.ahkRef}</div>
+                                                                <span className="inline-block mt-1 text-[10px] px-2 py-0.5 bg-slate-200 text-slate-700 rounded-md font-medium">{lot.material}</span>
+                                                            </td>
+                                                            <td className="p-3.5">
+                                                                <div className="font-bold text-slate-900 text-[13px]">{lot.client}</div>
+                                                                <div className="text-gray-500 mt-1 font-medium">Định danh: <span className="font-mono text-xs font-bold text-slate-700 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">{lot.lotSublot || 'N/A'}</span></div>
+                                                            </td>
+                                                            <td className="p-3.5">
+                                                                {awbList.length > 0 ? (
+                                                                    <div className="flex flex-wrap gap-1 max-w-[140px]">
+                                                                        {awbList.map(awb => (
+                                                                            <span key={awb} className="bg-amber-100 text-amber-900 border border-amber-300 font-mono px-1.5 py-0.5 rounded font-bold text-[10px] flex items-center gap-0.5 shadow-sm">
+                                                                                <i className="fa-solid fa-truck-ramp-box text-rose-600 text-xs mr-0.5"></i>{awb}
+                                                                            </span>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : <span className="text-gray-400 italic">Chưa phát sinh</span>}
+                                                            </td>
+                                                            <td className="p-3.5 bg-blue-50/10">
+                                                                <div className="grid grid-cols-2 gap-2 max-w-[340px] mx-auto">
+                                                                    {['composite', 'final', 'metallic', 'slag'].map(k => {
+                                                                        const stock = getQtyStock(lot, k);
+                                                                        const ret = calculateRetention(lot.dateReceived, 6);
+                                                                        return (
+                                                                            <div key={k} className="bg-white border border-gray-200 rounded p-1.5 flex flex-col justify-between shadow-sm">
+                                                                                <div className="flex justify-between items-center text-[10px] font-mono capitalize text-gray-500 border-b pb-1 mb-1">
+                                                                                    <span>{k}</span>
+                                                                                    {stock > 0 && <span className={`w-2 h-2 rounded-full ${ret.daysRemaining <= 0 ? 'bg-red-500 animate-pulse' : ret.daysRemaining <= 15 ? 'bg-amber-400' : 'bg-green-500'}`}></span>}
+                                                                                </div>
+                                                                                <div className="flex justify-between items-end">
+                                                                                    <span className="text-gray-400 text-[10px]">Gốc: {lot.received ? (lot.received[k] || 0) : 0}</span>
+                                                                                    <span className={`font-bold font-mono text-sm ${stock === 0 ? 'text-gray-300' : 'text-blue-700'}`}>{stock}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </td>
+                                                            <td className="p-3.5 bg-emerald-50/10">
+                                                                <div className="grid grid-cols-1 gap-1.5 max-w-[140px] mx-auto">
+                                                                    {['md', 'qa', 'hgi'].map(k => {
+                                                                        const stock = getQtyStock(lot, k);
+                                                                        const ret = calculateRetention(lot.dateReceived, 3);
+                                                                        return (
+                                                                            <div key={k} className="bg-white border border-gray-200 rounded p-1 flex justify-between items-center font-mono text-[11px] px-2 shadow-sm">
+                                                                                <span className="uppercase font-medium text-gray-500 text-[10px]">{k}</span>
+                                                                                <div className="flex items-center gap-1">
+                                                                                    <span className={`font-bold ${stock === 0 ? 'text-gray-300' : 'text-emerald-700'}`}>{stock}</span>
+                                                                                    {stock > 0 && <span className={`w-1.5 h-1.5 rounded-full ${ret.daysRemaining <= 0 ? 'bg-red-500 animate-pulse' : ret.daysRemaining <= 15 ? 'bg-amber-400' : 'bg-green-500'}`}></span>}
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </td>
+                                                            <td className="p-3.5 text-center">
+                                                                <div className="flex flex-col sm:flex-row gap-1 justify-center items-center">
+                                                                    <button onClick={() => handleEditLotClick(lot)} className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 px-2.5 py-1 rounded font-semibold flex items-center justify-center gap-1 transition-colors"><i className="fa-solid fa-pen-to-square"></i>Sửa</button>
+                                                                    <button onClick={() => handleOpenDeleteModal(lot.id, lot.ahkRef)} className="w-full sm:w-auto bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 px-2.5 py-1 rounded font-semibold flex items-center justify-center gap-1 transition-colors"><i className="fa-solid fa-trash"></i>Xóa</button>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* TAB 2: QUẢN LÝ LỊCH HẠN XẢ MẪU (Retention) */}
+                        {activeTab === 'retention' && (
+                            <div className="space-y-4">
+                                {/* BẢNG TỔNG HỢP NHÓM MẪU 6 THÁNG VÀ 3 THÁNG */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {/* Nhóm mẫu 6 tháng */}
+                                    <div className="bg-gradient-to-br from-blue-50 to-blue-100/50 border border-blue-200 rounded-xl p-4 shadow-sm">
+                                        <div className="flex justify-between items-center border-b border-blue-200 pb-2 mb-3">
+                                            <span className="text-blue-900 font-bold text-xs flex items-center gap-2">
+                                                <i className="fa-solid fa-calendar-check text-blue-600 text-sm"></i>
+                                                TỔNG MẪU LƯU 6 THÁNG (FINAL SAMPLES)
+                                            </span>
+                                            <span className="bg-blue-600 text-white font-mono font-extrabold text-sm px-3 py-1 rounded-full shadow-xs">
+                                                {retentionSummary.total6Months} mẫu
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                                            <div className="bg-white/90 p-2 rounded border border-blue-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">Composite</div>
+                                                <div className="font-bold text-blue-800 text-sm mt-0.5">{retentionSummary.detail6Months.composite}</div>
+                                            </div>
+                                            <div className="bg-white/90 p-2 rounded border border-blue-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">Final</div>
+                                                <div className="font-bold text-blue-800 text-sm mt-0.5">{retentionSummary.detail6Months.final}</div>
+                                            </div>
+                                            <div className="bg-white/90 p-2 rounded border border-blue-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">Metallic</div>
+                                                <div className="font-bold text-blue-800 text-sm mt-0.5">{retentionSummary.detail6Months.metallic}</div>
+                                            </div>
+                                            <div className="bg-white/90 p-2 rounded border border-blue-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">Slag</div>
+                                                <div className="font-bold text-blue-800 text-sm mt-0.5">{retentionSummary.detail6Months.slag}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Nhóm mẫu 3 tháng */}
+                                    <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/50 border border-emerald-200 rounded-xl p-4 shadow-sm">
+                                        <div className="flex justify-between items-center border-b border-emerald-200 pb-2 mb-3">
+                                            <span className="text-emerald-900 font-bold text-xs flex items-center gap-2">
+                                                <i className="fa-solid fa-stopwatch text-emerald-600 text-sm"></i>
+                                                TỔNG MẪU LƯU 3 THÁNG (SEMI-PREPARED)
+                                            </span>
+                                            <span className="bg-emerald-600 text-white font-mono font-extrabold text-sm px-3 py-1 rounded-full shadow-xs">
+                                                {retentionSummary.total3Months} mẫu
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                                            <div className="bg-white/90 p-2 rounded border border-emerald-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">MD Sample</div>
+                                                <div className="font-bold text-emerald-800 text-sm mt-0.5">{retentionSummary.detail3Months.md}</div>
+                                            </div>
+                                            <div className="bg-white/90 p-2 rounded border border-emerald-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">QA Sample</div>
+                                                <div className="font-bold text-emerald-800 text-sm mt-0.5">{retentionSummary.detail3Months.qa}</div>
+                                            </div>
+                                            <div className="bg-white/90 p-2 rounded border border-emerald-100 text-center">
+                                                <div className="text-gray-400 uppercase font-mono font-semibold">HGI Sample</div>
+                                                <div className="font-bold text-emerald-800 text-sm mt-0.5">{retentionSummary.detail3Months.hgi}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-4 rounded-xl shadow-md border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none">
+                                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
+                                        <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5"><i className="fa-solid fa-filter text-rose-500"></i> Lọc tháng xả mẫu dự kiến:</label>
+                                        <select className="border border-gray-300 rounded-lg p-2 text-xs font-bold bg-white w-full sm:w-52 focus:ring-2 focus:ring-rose-500 focus:outline-none" value={selectedMonthFilter} onChange={(e) => setSelectedMonthFilter(e.target.value)}>
+                                            <option value="all">-- Tất cả các tháng --</option>
+                                            {availableMonths.map(m => <option key={m} value={m}>Tháng {m.split('-')[1]} / {m.split('-')[0]}</option>)}
+                                        </select>
+                                    </div>
+                                    <button onClick={handleExportToExcel} className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-lg shadow-md flex items-center justify-center space-x-2 transition-all"><i className="fa-solid fa-file-excel text-sm"></i> <span>Xuất Lịch Xả Excel ({filteredJobs.length} Job)</span></button>
+                                </div>
+
+                                {/* BẢNG ĐÃ ĐƯỢC TỔNG HỢP THEO JOB (MỖI JOB 1 DÒNG DUY NHẤT) */}
+                                <div className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left min-w-[950px]">
+                                            <thead>
+                                                <tr className="bg-slate-100 text-slate-700 text-xs font-bold uppercase border-b border-gray-300">
+                                                    <th className="p-3.5 w-[280px]">Job Lô Gốc & Khách Hàng</th>
+                                                    <th className="p-3.5 bg-blue-50/40 text-blue-900">Mẫu Lưu 6 Tháng (Final Sample)</th>
+                                                    <th className="p-3.5 bg-emerald-50/40 text-emerald-900">Mẫu Lưu 3 Tháng (Semi-Prepared)</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-200 text-xs">
+                                                {filteredJobs.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan="3" className="p-12 text-center text-gray-400 italic font-medium">Không tìm thấy mã Job nào có mẫu lưu phù hợp điều kiện lọc.</td>
+                                                    </tr>
+                                                ) : (
+                                                    filteredJobs.map((job) => (
+                                                        <tr key={job.jobId} className="hover:bg-slate-50/60 transition-colors">
+                                                            {/* CỘT 1: THÔNG TIN CHUNG CỦA JOB */}
+                                                            <td className="p-3.5">
+                                                                <div className="font-bold text-rose-600 text-sm font-mono">{job.jobRef}</div>
+                                                                <div className="font-bold text-slate-950 mt-1">{job.client}</div>
+                                                                <div className="text-[11px] text-gray-500 mt-0.5">{job.material} | Định vị: <span className="font-mono bg-slate-100 border px-1 rounded text-slate-700">{job.lotSublot}</span></div>
+                                                                <div className="text-[10px] text-gray-400 mt-2 font-mono"><i className="fa-solid fa-calendar-day mr-1"></i>Ngày nhận: {job.dateReceived}</div>
+                                                            </td>
+
+                                                            {/* CỘT 2: CHI TIẾT TỔNG HỢP MẪU LƯU 6 THÁNG */}
+                                                            <td className="p-3.5 bg-blue-50/5">
+                                                                {job.qty6m > 0 ? (
+                                                                    <div className="space-y-1.5">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="bg-blue-600 text-white font-mono font-black px-2 py-0.5 rounded text-[10px] shadow-sm">TỒN: {job.qty6m}</span>
+                                                                            <span className="text-blue-800 font-mono text-[10px] font-bold bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded truncate max-w-[280px]" title={job.detail6mStr}>
+                                                                                {job.detail6mStr}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="text-[11px] text-slate-700 font-bold font-mono">
+                                                                            <i className="fa-regular fa-clock mr-1 text-blue-500"></i>Hạn hủy: {job.due6m}
+                                                                        </div>
+                                                                        <div>
+                                                                            <span className={`inline-block px-2.5 py-0.5 border rounded-full text-[10px] font-semibold ${job.statusColor6}`}>
+                                                                                {job.statusText6}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className="text-gray-300 italic text-[11px]">Không còn mẫu tồn 6 tháng</span>
+                                                                )}
+                                                            </td>
+
+                                                            {/* CỘT 3: CHI TIẾT TỔNG HỢP MẪU LƯU 3 THÁNG */}
+                                                            <td className="p-3.5 bg-emerald-50/5">
+                                                                {job.qty3m > 0 ? (
+                                                                    <div className="space-y-1.5">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="bg-emerald-600 text-white font-mono font-black px-2 py-0.5 rounded text-[10px] shadow-sm">TỒN: {job.qty3m}</span>
+                                                                            <span className="text-emerald-800 font-mono text-[10px] font-bold bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded truncate max-w-[280px]" title={job.detail3mStr}>
+                                                                                {job.detail3mStr}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="text-[11px] text-slate-700 font-bold font-mono">
+                                                                            <i className="fa-regular fa-clock mr-1 text-emerald-500"></i>Hạn hủy: {job.due3m}
+                                                                        </div>
+                                                                        <div>
+                                                                            <span className={`inline-block px-2.5 py-0.5 border rounded-full text-[10px] font-semibold ${job.statusColor3}`}>
+                                                                                {job.statusText3}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className="text-gray-300 italic text-[11px]">Không còn mẫu tồn 3 tháng</span>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    ))
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* TAB 3: Nhật kí gửi mẫu chi tiết */}
+                        {activeTab === 'history' && (
+                            <div className="space-y-4">
+                                <div className="bg-white p-4 rounded-xl shadow-md border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none">
+                                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                                        <div className="text-xs font-semibold text-slate-700">
+                                            <i className="fa-solid fa-list-check text-amber-500 mr-1"></i>
+                                            Nhật ký chứa <strong>{filteredTransactions.length}</strong> phiếu chuyển giao mẫu.
+                                        </div>
+                                    </div>
+                                    <button 
+                                        onClick={handleExportHistoryToExcel} 
+                                        className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-lg shadow-md flex items-center justify-center space-x-2 transition-all"
+                                    >
+                                        <i className="fa-solid fa-file-excel text-sm"></i> 
+                                        <span>Xuất Nhật Kí Excel ({filteredTransactions.length} dòng)</span>
+                                    </button>
+                                </div>
+
+                                <div className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
+                                    <div className="p-4 bg-slate-900 text-white font-bold text-xs uppercase tracking-wider flex justify-between items-center">
+                                        <span className="flex items-center gap-1.5"><i className="fa-solid fa-list-ul text-amber-400"></i>Danh Sách Nhật Kí Gửi Mẫu</span>
+                                        <span className="bg-amber-400 text-slate-950 px-2 py-0.5 rounded font-mono font-bold">{filteredTransactions.length} Phiếu</span>
+                                    </div>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left min-w-[1000px]">
+                                            <thead>
+                                                <tr className="bg-slate-100 text-slate-600 text-xs font-bold border-b border-gray-200">
+                                                    <th className="p-3.5">Ngày Xuất</th>
+                                                    <th className="p-3.5">Mã Job Gốc</th>
+                                                    <th className="p-3.5">Cơ Sở / Phòng Lab Nhận</th>
+                                                    <th className="p-3.5">Vận Đơn (AWB)</th>
+                                                    <th className="p-3.5">Loại Mẫu Xuất</th>
+                                                    <th className="p-3.5 text-center text-red-600 font-bold">Số Lượng</th>
+                                                    <th className="p-3.5">Ghi Chú Chi Tiết</th>
+                                                    <th className="p-3.5 text-center">Thao Tác</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-200 text-xs">
+                                                {filteredTransactions.length === 0 ? (
+                                                    <tr>
+                                                        <td colSpan="8" className="p-12 text-center text-gray-400 italic font-medium">Chưa có thông tin xuất kho nào được ghi nhận.</td>
+                                                    </tr>
+                                                ) : (
+                                                    filteredTransactions.map(tx => {
+                                                        const targetLot = lots.find(l => l.id === tx.jobId);
+                                                        return (
+                                                            <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
+                                                                <td className="p-3.5 font-mono text-gray-500 font-medium">{tx.dateSent}</td>
+                                                                <td className="p-3.5">
+                                                                    <div className="font-bold text-rose-600 font-mono text-sm">{targetLot ? targetLot.ahkRef : 'N/A (Đã xóa Job)'}</div>
+                                                                    <div className="text-[11px] text-gray-400 truncate max-w-[160px] font-medium">{targetLot?.client}</div>
+                                                                </td>
+                                                                <td className="p-3.5 text-slate-900 font-bold"><i className="fa-solid fa-map-location-dot text-rose-500 mr-1"></i>{tx.destination}</td>
+                                                                <td className="p-3.5">
+                                                                    <span className="bg-amber-50 text-amber-900 border border-amber-300 font-mono px-2 py-0.5 rounded font-bold text-[11px] shadow-sm">
+                                                                        {tx.awb ? tx.awb.toUpperCase() : 'Nội bộ / Trao tay'}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="p-3.5 capitalize font-mono text-gray-600 font-medium">{SAMPLE_TYPES.find(s => s.key === tx.sampleKey)?.name || tx.sampleKey}</td>
+                                                                <td className="p-3.5 text-center bg-rose-50/40 text-rose-700 font-bold font-mono text-base">-{tx.qtySent}</td>
+                                                                <td className="p-3.5 text-gray-500 italic max-w-[180px] truncate">{tx.note || '---'}</td>
+                                                                <td className="p-3.5 text-center">
+                                                                    <div className="flex gap-1 justify-center">
+                                                                        <button onClick={() => handleEditTransactionClick(tx)} className="text-blue-600 hover:text-blue-900 px-2 py-1 bg-blue-50 border border-blue-200 rounded font-bold transition-all"><i className="fa-solid fa-file-pen"></i> Sửa</button>
+                                                                        <button onClick={() => handleDeleteTransaction(tx.id)} className="text-red-600 hover:text-red-900 px-2 py-1 bg-red-50 border border-red-200 rounded font-bold transition-all"><i className="fa-solid fa-trash-arrow-up"></i> Xóa</button>
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })
+                                                )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* CLOUD MANUAL CONFIGURATION MODAL */}
+                    {showCloudConfigModal && (
+                        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-300 overflow-hidden">
+                                <div className="p-4 border-b bg-slate-900 text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-sm flex items-center gap-2">
+                                        <i className="fa-solid fa-cloud-arrow-up text-amber-400"></i> Cấu hình kết nối Đám Mây
+                                    </h3>
+                                    <button onClick={() => setShowCloudConfigModal(false)} className="text-gray-400 hover:text-white transition-colors text-lg"><i className="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <form onSubmit={handleSaveCloudConfig} className="p-6 space-y-4 text-xs">
+                                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3.5 text-blue-950 leading-relaxed font-medium">
+                                        <i className="fa-solid fa-info-circle mr-1 text-blue-700"></i>
+                                        Bạn có thể kết nối với một dự án <strong>Google Firebase (Firestore)</strong> riêng biệt để thực hiện đồng bộ hóa dữ liệu trực tiếp giữa nhiều hồ sơ Chrome hoặc máy tính khác nhau.
+                                    </div>
+                                    <div className="grid grid-cols-1 gap-3">
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">Mã không gian làm việc (Workspace ID) *</label>
+                                            <input type="text" placeholder="default-ahk-app-id" required className="w-full border border-gray-300 rounded-lg p-2.5 font-bold font-mono text-rose-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.workspaceId} onChange={e => setCloudForm({...cloudForm, workspaceId: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">API Key *</label>
+                                            <input type="text" placeholder="AIzaSy..." required className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2" value={cloudForm.apiKey} onChange={e => setCloudForm({...cloudForm, apiKey: e.target.value})} />
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div>
+                                                <label className="block font-bold text-slate-700 mb-1">Project ID *</label>
+                                                <input type="text" placeholder="my-ahk-project" required className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.projectId} onChange={e => setCloudForm({...cloudForm, projectId: e.target.value})} />
+                                            </div>
+                                            <div>
+                                                <label className="block font-bold text-slate-700 mb-1">Auth Domain *</label>
+                                                <input type="text" placeholder="my-ahk-project.firebaseapp.com" required className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.authDomain} onChange={e => setCloudForm({...cloudForm, authDomain: e.target.value})} />
+                                            </div>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div>
+                                                <label className="block font-bold text-slate-700 mb-1">Storage Bucket</label>
+                                                <input type="text" placeholder="my-ahk-project.appspot.com" className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.storageBucket} onChange={e => setCloudForm({...cloudForm, storageBucket: e.target.value})} />
+                                            </div>
+                                            <div>
+                                                <label className="block font-bold text-slate-700 mb-1">Messaging Sender ID</label>
+                                                <input type="text" placeholder="88125439..." className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.messagingSenderId} onChange={e => setCloudForm({...cloudForm, messagingSenderId: e.target.value})} />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">App ID *</label>
+                                            <input type="text" placeholder="1:88125439:web:abcdef..." required className="w-full border border-gray-300 rounded-lg p-2.5 font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={cloudForm.appId} onChange={e => setCloudForm({...cloudForm, appId: e.target.value})} />
+                                        </div>
+                                    </div>
+                                    <div className="pt-4 border-t flex justify-between items-center select-none">
+                                        {localStorage.getItem('ahk_user_firebase_config') && (
+                                            <button type="button" onClick={handleDisconnectCloud} className="text-red-600 hover:text-red-800 font-bold flex items-center gap-1">
+                                                <i className="fa-solid fa-unlink"></i> Ngắt kết nối Cloud
+                                            </button>
+                                        )}
+                                        <div className="flex space-x-2 ml-auto">
+                                            <button type="button" onClick={() => setShowCloudConfigModal(false)} className="px-4 py-2 border border-gray-300 rounded-lg bg-white font-semibold hover:bg-gray-50 transition-colors">Hủy</button>
+                                            <button type="submit" className="px-5 py-2 bg-slate-900 text-white font-bold rounded-lg hover:bg-slate-800 transition-colors shadow-md">Lưu & Kết Nối</button>
+                                        </div>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL 1: PHIẾU TIẾN NHẬN / CẬP NHẬT LÔ HÀNG */}
+                    {showAddJobModal && (
+                        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col border border-slate-300 overflow-hidden">
+                                <div className="p-4 border-b bg-slate-900 text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-sm flex items-center gap-2">
+                                        <i className="fa-solid fa-warehouse text-amber-400"></i> 
+                                        {editingLot ? `Cập nhật thông tin Lô hàng: ${newLot.ahkRef}` : "Nhập Job"}
+                                    </h3>
+                                    <button onClick={() => setShowAddJobModal(false)} className="text-gray-400 hover:text-white transition-colors text-lg"><i className="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <form onSubmit={handleAddOrUpdateJob} className="flex-grow overflow-y-auto p-6 space-y-4 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">AHK Ref *</label>
+                                            <input type="text" placeholder="XXYYYYY" required disabled={!!editingLot} className="w-full border border-gray-300 rounded-lg p-2.5 font-bold font-mono text-rose-700 bg-gray-50 disabled:opacity-70 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={newLot.ahkRef} onChange={e => setNewLot({...newLot, ahkRef: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">Tên Đối Tác / Khách Hàng *</label>
+                                            <input type="text" list="clients-datalist" required className="w-full border border-gray-300 rounded-lg p-2.5 font-semibold focus:ring-2 focus:ring-slate-400 focus:outline-none" value={newLot.client} onChange={e => setNewLot({...newLot, client: e.target.value})} placeholder="Chọn hoặc gõ tên khách hàng..." />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                            <label className="block font-bold text-slate-700 mb-1">Mã Định Danh Định Vị Lot/Sublot *</label>
+                                            <input type="text" placeholder="Ví dụ: LOT-01A / SUBLOT-01" required className="w-full border border-gray-300 rounded-lg p-2.5 font-bold font-mono text-slate-700 focus:ring-2 focus:ring-slate-400 focus:outline-none" value={newLot.lotSublot} onChange={e => setNewLot({...newLot, lotSublot: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">Ngày Hệ Thống Tiếp Nhận</label>
+                                            <input type="date" required className="w-full border border-gray-300 rounded-lg p-2.5 font-medium focus:ring-2 focus:ring-slate-400 focus:outline-none" value={newLot.dateReceived} onChange={e => setNewLot({...newLot, dateReceived: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold text-slate-700 mb-1">Chủng Loại Vật Liệu (Material)</label>
+                                            <input type="text" list="materials-datalist" className="w-full border border-gray-300 rounded-lg p-2.5 font-semibold focus:ring-2 focus:ring-slate-400 focus:outline-none" value={newLot.material} onChange={e => setNewLot({...newLot, material: e.target.value})} placeholder="Loại khoáng sản / Vật liệu..." />
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-blue-50/70 p-4 rounded-xl border border-blue-200 space-y-2 shadow-sm">
+                                        <span className="font-bold text-blue-900 block text-xs"><i className="fa-solid fa-shield-halved mr-1"></i>Final Sample (Hạn lưu kho cố định 6 tháng)</span>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                            {['composite', 'final', 'metallic', 'slag'].map(k => (
+                                                <div key={k} className="bg-white p-2 border border-blue-100 rounded-lg">
+                                                    <label className="block capitalize font-bold text-gray-500 text-[10px] mb-1">{k}</label>
+                                                    <input type="number" min="0" required className="w-full bg-slate-50 border border-gray-300 rounded p-1 text-center font-bold font-mono text-slate-800 text-sm focus:bg-white" value={newLot[k]} onChange={e => setNewLot({...newLot, [k]: e.target.value})} />
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-emerald-50/70 p-4 rounded-xl border border-emerald-200 space-y-2 shadow-sm">
+                                        <span className="font-bold text-emerald-900 block text-xs"><i className="fa-solid fa-stopwatch mr-1"></i>Semi-Prepared Sample (Hạn lưu kho rút gọn 3 tháng)</span>
+                                        <div className="grid grid-cols-3 gap-2.5">
+                                            {['md', 'qa', 'hgi'].map(k => (
+                                                <div key={k} className="bg-white p-2 border border-emerald-100 rounded-lg">
+                                                    <label className="block uppercase font-bold text-gray-500 text-[10px] mb-1">{k}</label>
+                                                    <input type="number" min="0" required className="w-full bg-slate-50 border border-gray-300 rounded p-1 text-center font-bold font-mono text-slate-800 text-sm focus:bg-white" value={newLot[k]} onChange={e => setNewLot({...newLot, [k]: e.target.value})} />
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-4 border-t flex justify-end space-x-2 select-none">
+                                        <button type="button" onClick={() => setShowAddJobModal(false)} className="px-4 py-2 border border-gray-300 rounded-lg bg-white font-semibold hover:bg-gray-50 transition-colors">Hủy Bỏ</button>
+                                        <button type="submit" className="px-5 py-2 bg-slate-900 text-white font-bold rounded-lg hover:bg-slate-800 transition-colors shadow-md">
+                                            {editingLot ? "Cập Nhật Thay Đổi" : "Xác Nhận Lưu Kho"}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL 2: TẠO MỚI / CHỈNH SỬA PHIẾU XUẤT MẪU */}
+                    {showExportSampleModal && (
+                        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-300 overflow-hidden">
+                                <div className="p-4 border-b bg-[#e11d48] text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-sm flex items-center gap-1.5"><i className="fa-solid fa-paper-plane"></i> {exportForm.isEditing ? "Cập nhật thông tin phiếu điều phối mẫu" : "Lập lệnh điều động / Xuất gửi mẫu thí nghiệm"}</h3>
+                                    <button onClick={() => setShowExportSampleModal(false)} className="text-white font-bold text-lg"><i className="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <form onSubmit={handleExportOrUpdateSample} className="p-6 space-y-4 text-xs">
+                                    
+                                    {/* PHẦN TÌM KIẾM ĐỘNG MÃ JOB */}
+                                    <div className="relative" ref={dropdownRef}>
+                                        <label className="block font-bold mb-1 text-slate-700">1. Nhập & Tìm mã Job (AHK Ref) *</label>
+                                        <div className="relative">
+                                            <input 
+                                                type="text" 
+                                                placeholder="Gõ tìm nhanh theo mã AHK Ref hoặc Đối tác..." 
+                                                required 
+                                                disabled={exportForm.isEditing} 
+                                                className="w-full border border-gray-300 rounded-lg p-2.5 font-bold font-mono text-rose-700 bg-white disabled:opacity-70 focus:ring-2 focus:ring-rose-400 focus:outline-none" 
+                                                value={jobSearchText} 
+                                                onChange={handleJobSearchChange} 
+                                                onFocus={() => { if (!exportForm.isEditing) setIsJobDropdownOpen(true); }} 
+                                            />
+                                            {jobSearchText && !exportForm.isEditing && (
+                                                <button 
+                                                    type="button" 
+                                                    onClick={() => { setJobSearchText(''); setExportForm(prev => ({ ...prev, jobId: '', qtySent: 1 })); }} 
+                                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                                >
+                                                    <i className="fa-solid fa-circle-xmark"></i>
+                                                </button>
+                                            )}
+                                        </div>
+                                        
+                                        {isJobDropdownOpen && !exportForm.isEditing && (
+                                            <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-60 overflow-y-auto divide-y divide-slate-100 animate-scale-in">
+                                                {filteredLotsForSearch.length === 0 ? (
+                                                    <div className="p-3 text-slate-400 italic text-center">Không tìm thấy mã Job phù hợp</div>
+                                                ) : (
+                                                    filteredLotsForSearch.map(l => (
+                                                        <div 
+                                                            key={l.id} 
+                                                            onClick={() => handleSelectJob(l)} 
+                                                            className="p-2.5 hover:bg-slate-50 cursor-pointer flex justify-between items-center transition-colors"
+                                                        >
+                                                            <div>
+                                                                <span className="font-extrabold text-rose-600 font-mono tracking-wide text-xs">{l.ahkRef}</span>
+                                                                <span className="text-[10px] text-slate-400 font-medium ml-2">({l.client})</span>
+                                                            </div>
+                                                            <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-500 font-semibold">{l.material}</span>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-gray-200 shadow-inner">
+                                        <div>
+                                            <label className="block font-bold mb-1 text-slate-600">2. Phân loại mẫu xuất *</label>
+                                            <select disabled={exportForm.isEditing} className="w-full border border-gray-300 rounded-md p-2 bg-white font-mono font-semibold text-slate-700 focus:outline-none disabled:opacity-70" value={exportForm.sampleKey} onChange={e => setExportForm({...exportForm, sampleKey: e.target.value, qtySent: 1})}>
+                                                {SAMPLE_TYPES.map(s => <option key={s.key} value={s.key}>{s.key.toUpperCase()} - {s.name}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold mb-1 text-rose-600">3. Số lượng xuất *</label>
+                                            <input type="number" min="1" required className="w-full border border-gray-300 rounded-md p-1.5 font-black font-mono text-center text-base text-rose-700 focus:ring-2 focus:ring-rose-500 focus:outline-none" value={exportForm.qtySent} onChange={e => setExportForm({...exportForm, qtySent: e.target.value})} />
+                                            {exportForm.jobId && (
+                                                <span className="text-[10px] block mt-1 text-right font-medium text-gray-500">Khả dụng tối đa: <strong className="text-rose-600 font-mono text-xs">{maxAvailableToExport}</strong></span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                        <div>
+                                            <label className="block font-bold mb-1 text-slate-700">4. Đích Đến (Nơi Nhận Mẫu) *</label>
+                                            <input type="text" list="destinations-datalist" placeholder="Ví dụ: SGS Lab, VinaLab, Phòng Lab..." required className="w-full border border-gray-300 rounded-lg p-2.5 font-semibold focus:ring-2 focus:ring-slate-400" value={exportForm.destination} onChange={e => setExportForm({...exportForm, destination: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <div className="flex justify-between items-center mb-1">
+                                                <label className="block font-bold text-slate-700">Mã Vận Đơn / Hãng gửi</label>
+                                                <span className="text-[10px] text-gray-400 font-semibold">(Chọn nhanh bên dưới)</span>
+                                            </div>
+                                            <input 
+                                                type="text" 
+                                                placeholder="DHL-XXXXXX hoặc Nhập mã" 
+                                                className="w-full border border-gray-300 rounded-lg p-2.5 font-bold font-mono text-slate-700 tracking-wider uppercase focus:ring-2 focus:ring-slate-400 focus:outline-none" 
+                                                value={exportForm.awb} 
+                                                onChange={e => setExportForm({...exportForm, awb: e.target.value})} 
+                                            />
+                                            {/* Phím bấm chọn hãng vận chuyển nhanh tích hợp mới */}
+                                            <div className="flex flex-wrap gap-1 mt-2">
+                                                {['DHL', 'NEWPOST', 'HAIAN', 'TRACO'].map(carrier => (
+                                                    <button
+                                                        key={carrier}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const currentAwb = exportForm.awb || '';
+                                                            // Nếu ô nhập trống hoặc chỉ chứa tên hãng khác, ghi đè. Ngược lại giữ chuỗi phía sau
+                                                            if (!currentAwb || ['DHL-', 'NEWPOST-', 'HAIAN-', 'TRACO-'].some(prefix => currentAwb.toUpperCase().startsWith(prefix))) {
+                                                                setExportForm({...exportForm, awb: `${carrier}-`});
+                                                            } else {
+                                                                // Chuyển đổi mã hoặc thêm tiền tố
+                                                                const codePart = currentAwb.includes('-') ? currentAwb.split('-')[1] : currentAwb;
+                                                                setExportForm({...exportForm, awb: `${carrier}-${codePart}`});
+                                                            }
+                                                        }}
+                                                        className={`text-[9px] px-2 py-1 rounded border font-mono font-bold transition-all ${
+                                                            exportForm.awb?.toUpperCase().startsWith(`${carrier}-`)
+                                                            ? 'bg-rose-100 border-rose-300 text-rose-700'
+                                                            : 'bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-700'
+                                                        }`}
+                                                    >
+                                                        {carrier}
+                                                    </button>
+                                                ))}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExportForm({...exportForm, awb: 'TRAO TAY'})}
+                                                    className={`text-[9px] px-2 py-1 rounded border font-bold transition-all ${
+                                                        exportForm.awb === 'TRAO TAY'
+                                                        ? 'bg-amber-100 border-amber-300 text-amber-700'
+                                                        : 'bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-700'
+                                                    }`}
+                                                >
+                                                    Trao Tay
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold mb-1 text-slate-700">Ngày Xuất Kho</label>
+                                            <input type="date" required className="w-full border border-gray-300 rounded-lg p-2.5 font-mono" value={exportForm.dateSent} onChange={e => setExportForm({...exportForm, dateSent: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block font-bold mb-1 text-slate-700">Ghi Chú Đợt Gửi / Lý Do</label>
+                                            <input type="text" placeholder="Ghi chú thêm..." className="w-full border border-gray-300 rounded-lg p-2.5" value={exportForm.note} onChange={e => setExportForm({...exportForm, note: e.target.value})} />
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-4 border-t flex justify-end space-x-2 select-none">
+                                        <button type="button" onClick={() => setShowExportSampleModal(false)} className="px-4 py-2 border border-gray-300 rounded-lg bg-white font-semibold text-gray-700 hover:bg-gray-50">Hủy Bỏ</button>
+                                        <button type="submit" className="px-5 py-2 bg-[#e11d48] text-white font-bold rounded-lg shadow-md hover:bg-rose-700 transition-colors">
+                                            {exportForm.isEditing ? "Cập Nhật Phiếu Xuất" : "Xác Nhận Xuất Kho"}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL XÁC NHẬN XÓA LÔ HÀNG */}
+                    {deleteConfirm.show && (
+                        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+                            <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 border border-gray-300 shadow-2xl animate-scale-in">
+                                <div className="w-14 h-14 bg-red-100 text-red-600 rounded-full flex items-center justify-center text-2xl mx-auto shadow-sm"><i className="fa-solid fa-triangle-exclamation"></i></div>
+                                <div>
+                                    <h4 className="font-bold text-gray-900 text-base">Xóa vĩnh viễn Job Lô gốc?</h4>
+                                    <p className="text-[11px] text-gray-500 mt-2 font-medium">Hành động này sẽ loại bỏ hoàn toàn Job <span className="font-bold text-red-600 font-mono text-xs">{deleteConfirm.ahkRef}</span> cùng tất cả lịch sử phân phối mẫu liên quan khỏi cơ sở dữ liệu máy tính này.</p>
+                                </div>
+                                <div className="flex space-x-2 pt-2 text-xs font-bold select-none">
+                                    <button onClick={() => setDeleteConfirm({ show: false, lotId: null, ahkRef: '' })} className="flex-1 px-4 py-2.5 border border-gray-300 rounded-lg bg-white text-gray-700 hover:bg-gray-50 transition-colors">Hủy bỏ</button>
+                                    <button onClick={executeDeleteLot} className="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-md transition-colors">Xác Nhận Xóa</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <footer className="bg-white border-t py-4 mt-auto text-center text-[11px] text-gray-400 font-medium shadow-inner select-none">
+                        &copy; AHK VIET NAM.
+                    </footer>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
